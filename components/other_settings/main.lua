@@ -1559,6 +1559,7 @@ return function(mod)
   loadSibling("fast_qol.lua")
   loadSibling("heal_boxed.lua")
   loadSibling("evo_clerk.lua")
+  loadSibling("time_control.lua")
 
   do
     local src = assert(mod:read("force_crystal.lua"), "force_crystal.lua missing")

@@ -1,4 +1,6 @@
--- Highlander PC storage: one big box laid over the game's own boxes.
+-- Highlander PC storage: one big box laid over the game's own boxes
+-- (SINGLE BOX), or the game's own boxes one at a time (MULTI BOX, 1.87.0:
+-- nothing is packed, each box keeps its own Pokémon).
 --
 -- The save keeps its normal shape (Gen 1: 12 boxes of 20, Gen 2: 14 boxes
 -- of 20), so turning the PC off, or exporting a cartridge save, still sees
@@ -48,9 +50,58 @@ return function(mod, gen2)
   end
   S.copy = copy
 
+  ------------------------------------------------------------ layout
+  -- OTHER SETTINGS > HIGHLANDER PC: SINGLE BOX (every box as one big box,
+  -- the default) or MULTI BOX (the game's own boxes, one at a time, with a
+  -- box selector). OFF is the part's own switch.
+  function S.layout()
+    local ok, v = pcall(function() return mod.options:get("layout") end)
+    if ok and v == "multi" then return "multi" end
+    return "single"
+  end
+
+  -- A "view" is what the PC's box side shows: nil for the big box, or a
+  -- box number (MULTI BOX). The screen sets it while it is open.
+  local views = setmetatable({}, { __mode = "k" })
+  function S.setView(save, box)
+    if save then views[save] = box end
+  end
+  function S.view(save) return save and views[save] or nil end
+
+  function S.currentBox(save)
+    local count = S.counts()
+    local b = tonumber(save and save.currentBox) or 1
+    return math.max(1, math.min(count, math.floor(b)))
+  end
+
+  -- CHANGE BOX: the box catches go to, as in the game's own PC.
+  function S.setCurrent(save, box)
+    if not save then return end
+    if gen2 then
+      pcall(Boxes.setCurrent, save, box)
+    else
+      pcall(Boxes.ensure, save)
+      save.currentBox = box
+    end
+  end
+
+  function S.boxCount(save, box)
+    local list = boxAt(save, box)
+    return type(list) == "table" and #list or 0
+  end
+
+  -- How many Pokémon the view holds at most.
+  function S.viewCapacity(view)
+    if view then
+      local _, size = S.counts()
+      return size
+    end
+    return S.capacity()
+  end
+
   ------------------------------------------------------------ big list
   -- Every boxed Pokémon in box order, gaps skipped.
-  function S.flat(save)
+  function S.allFlat(save)
     local out = {}
     local count = S.counts()
     for b = 1, count do
@@ -60,6 +111,17 @@ return function(mod, gen2)
       end
     end
     return out
+  end
+
+  -- The list a view shows: the big box, or one box (a copy).
+  function S.listFor(save, view)
+    if view then return copy(boxAt(save, view)) end
+    return S.allFlat(save)
+  end
+
+  -- What the PC's box side shows right now.
+  function S.flat(save)
+    return S.listFor(save, S.view(save))
   end
 
   -- Packs the list back into the boxes. The box tables themselves are kept
@@ -83,10 +145,24 @@ return function(mod, gen2)
     save.currentBox = math.max(1, math.min(count, current))
   end
 
-  -- Pack the boxes without changing the order (opening the PC).
+  -- MULTI BOX: one box's contents, nothing else touched.
+  local function writeBox(save, box, list)
+    local _, size = S.counts()
+    local target = boxAt(save, box)
+    if type(target) ~= "table" then error("no box " .. tostring(box)) end
+    for i = #target, 1, -1 do target[i] = nil end
+    for i = 1, math.min(size, #list) do target[i] = list[i] end
+  end
+
+  local function writeView(save, view, list)
+    if view then return writeBox(save, view, list) end
+    return writeFlat(save, list)
+  end
+
+  -- Pack the boxes without changing the order (opening the PC in SINGLE BOX).
   function S.compact(save)
     if not save then return end
-    pcall(writeFlat, save, S.flat(save))
+    pcall(writeFlat, save, S.allFlat(save))
   end
 
   ------------------------------------------------------------ names
@@ -127,12 +203,14 @@ return function(mod, gen2)
     return out
   end
 
-  -- Checks a planned party and big list. Returns nil when fine, or the
-  -- message to show.
-  local function check(game, save, party, flat)
+  -- Checks a planned party and box lists (writes = { { view = v, list = l } }).
+  -- Returns nil when fine, or the message to show.
+  local function check(game, save, party, writes)
     if #party < 1 then return Strings("You can't deposit\nthe last POKéMON!") end
     if #party > S.partyMax() then return Strings("The party is full!") end
-    if #flat > S.capacity() then return Strings("The BOX is full!") end
+    for _, w in ipairs(writes) do
+      if #w.list > S.viewCapacity(w.view) then return Strings("The BOX is full!") end
+    end
     local before = set(save.party or {})
     local after = set(party)
     local changed = false
@@ -200,13 +278,20 @@ return function(mod, gen2)
     for i, v in ipairs(list) do target[i] = v end
   end
 
-  -- Writes a planned party and big list to the save. Returns true, or
-  -- false and the message to show (nothing changed in that case).
-  function S.commit(game, save, party, flat)
-    local why = check(game, save, party, flat)
+  -- Writes a planned party and box lists to the save. `writes` is either one
+  -- list for the current view, or { { view = v, list = l }, ... } (a move
+  -- between two boxes in MULTI BOX). Returns true, or false and the message
+  -- to show (nothing changed in that case).
+  function S.commit(game, save, party, writes)
+    if writes[1] == nil or type(writes[1]) ~= "table" or writes[1].list == nil then
+      writes = { { view = S.view(save), list = writes } }
+    end
+    local why = check(game, save, party, writes)
     if why then return false, why end
     save.party = save.party or {}
-    local oldParty, oldFlat = copy(save.party), S.flat(save)
+    local oldParty = copy(save.party)
+    local olds = {}
+    for i, w in ipairs(writes) do olds[i] = S.listFor(save, w.view) end
     local oldBox = save.currentBox
     local letters, oldLetters
     if Mail then
@@ -230,12 +315,12 @@ return function(mod, gen2)
       if letters then
         for i = 1, Mail.PARTY_LENGTH do letters[i] = byMon[save.party[i]] end
       end
-      writeFlat(save, flat)
+      for _, w in ipairs(writes) do writeView(save, w.view, w.list) end
     end)
     if ok then return true end
     mod.log:error("PC change undone: %s", tostring(err))
     pcall(fill, save.party, oldParty)
-    pcall(writeFlat, save, oldFlat)
+    for i, w in ipairs(writes) do pcall(writeView, save, w.view, olds[i]) end
     save.currentBox = oldBox
     if letters then
       for i = 1, Mail.PARTY_LENGTH do letters[i] = oldLetters[i] end
@@ -244,12 +329,26 @@ return function(mod, gen2)
   end
 
   ------------------------------------------------------------ moves
-  -- side: "party" or "box"; index into the party or the big list.
-  local function lists(save)
-    return copy(save.party), S.flat(save)
+  -- side: "party" or "box"; index into the party or the view's list.
+  -- fromView / toView: the box each end is in (MULTI BOX; nil = the view on
+  -- screen). A move between two boxes writes both.
+  local function resolve(save, v)
+    if v == nil then return S.view(save) end
+    return v
   end
-
-  local function pick(P, F, side) if side == "party" then return P end return F end
+  -- Party copy, the source box list, the target box list (the same table
+  -- when both ends are in one view), and the writes for commit.
+  local function lists(save, fromView, toView)
+    local fv, tv = resolve(save, fromView), resolve(save, toView)
+    local Fs = S.listFor(save, fv)
+    local Fd = Fs
+    local writes = { { view = fv, list = Fs } }
+    if fv ~= tv then
+      Fd = S.listFor(save, tv)
+      writes[2] = { view = tv, list = Fd }
+    end
+    return copy(save.party), Fs, Fd, writes
+  end
 
   local function indexOf(list, mon)
     for i, v in ipairs(list) do if v == mon then return i end end
@@ -257,33 +356,39 @@ return function(mod, gen2)
 
   -- Drop a held Pokémon on a slot: swap with the Pokémon there, or, on an
   -- empty slot, move it to the end of that side.
-  function S.drop(game, save, fromSide, fromIndex, toSide, toIndex)
-    local P, F = lists(save)
-    local A, B = pick(P, F, fromSide), pick(P, F, toSide)
+  function S.drop(game, save, fromSide, fromIndex, toSide, toIndex, fromView, toView)
+    local P, Fs, Fd, writes = lists(save, fromView, toView)
+    local A = fromSide == "party" and P or Fs
+    local B = toSide == "party" and P or Fd
     local mon = A[fromIndex]
     if not mon then return false, Strings("That POKéMON\nmoved already.") end
-    if fromSide == toSide and fromIndex == toIndex then return true end
+    if A == B and fromIndex == toIndex then return true end
     if B[toIndex] then
       A[fromIndex], B[toIndex] = B[toIndex], mon
     else
+      if B ~= P and A ~= B and #B >= S.viewCapacity(resolve(save, toView)) then
+        return false, Strings("The BOX is full!")
+      end
       table.remove(A, fromIndex)
       B[#B + 1] = mon
     end
-    return S.commit(game, save, P, F)
+    return S.commit(game, save, P, writes)
   end
 
   -- START > SEND TO BOX / SEND TO PARTY: to the end of the other side.
   function S.send(game, save, fromSide, fromIndex)
-    local P, F = lists(save)
-    local A = pick(P, F, fromSide)
+    local P, F, _, writes = lists(save)
+    local A = fromSide == "party" and P or F
     local B = fromSide == "party" and F or P
     local mon = A[fromIndex]
     if not mon then return false end
     if B == P and #P >= S.partyMax() then return false, Strings("The party is full!") end
-    if B == F and #F >= S.capacity() then return false, Strings("The BOX is full!") end
+    if B == F and #F >= S.viewCapacity(S.view(save)) then
+      return false, Strings("The BOX is full!")
+    end
     table.remove(A, fromIndex)
     B[#B + 1] = mon
-    local ok, why = S.commit(game, save, P, F)
+    local ok, why = S.commit(game, save, P, writes)
     return ok, why, mon
   end
 
@@ -304,12 +409,12 @@ return function(mod, gen2)
   end
 
   function S.release(game, save, index, mon)
-    local P, F = lists(save)
+    local P, F, _, writes = lists(save)
     if F[index] ~= mon then return false, Strings("That POKéMON\nmoved already.") end
     local why = S.releaseRefusal(game, save, mon)
     if why then return false, why end
     table.remove(F, index)
-    return S.commit(game, save, P, F)
+    return S.commit(game, save, P, writes)
   end
 
   -- MULTIPLE SELECTIONS. marks = { mon, mon, ... } all from `side`, in the
@@ -317,9 +422,10 @@ return function(mod, gen2)
   --   * each takes the slot at, at+1, ..., swapping with whoever is there
   --     (the same side works too: the Pokémon trade places)
   --   * past the last Pokémon (an empty slot) they're added at the end
-  function S.dropGroup(game, save, side, marks, toSide, at)
-    local P, F = lists(save)
-    local A, B = pick(P, F, side), pick(P, F, toSide)
+  function S.dropGroup(game, save, side, marks, toSide, at, fromView, toView)
+    local P, Fs, Fd, writes = lists(save, fromView, toView)
+    local A = side == "party" and P or Fs
+    local B = toSide == "party" and P or Fd
     for _, mon in ipairs(marks) do
       if not indexOf(A, mon) then
         return false, Strings("That POKéMON\nmoved already.")
@@ -344,7 +450,7 @@ return function(mod, gen2)
       B[#B + 1] = mon
     end
     if B == P and #P > S.partyMax() then return false, Strings("Not enough room\nin the party!") end
-    return S.commit(game, save, P, F)
+    return S.commit(game, save, P, writes)
   end
 
   ------------------------------------------------------------ catching

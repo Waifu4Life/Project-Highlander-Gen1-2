@@ -2173,12 +2173,38 @@ return function(mod)
     local i = math.floor(rand01(ctx) * #levels) + 1
     return levels[math.min(i, #levels)] or fallback
   end
+  -- Gold and Silver mirror each other's bug line: every Caterpie / Metapod /
+  -- Butterfree slot of Gold (grass on Routes 2, 30, 31, Ilex Forest, National
+  -- Park, and the forest Headbutt trees) is a Weedle / Kakuna / Beedrill slot
+  -- of Silver at the same rate, level and time.  The table above was built
+  -- from the Pokedex lists, which wrongly give Silver Gold's Headbutt trees,
+  -- so it decided Silver already had the Caterpie line and left it out (and
+  -- the Weedle line out of Gold).  Swapping the cart's own bug for the other
+  -- cart's at EXCL_SCALE gives exactly the other cart's slots.
+  local BUG_MIRROR = {
+    silver = { WEEDLE = "CATERPIE", KAKUNA = "METAPOD", BEEDRILL = "BUTTERFREE" },
+    gold = { CATERPIE = "WEEDLE", METAPOD = "KAKUNA", BUTTERFREE = "BEEDRILL" },
+  }
+  local function mirrorBug(result, ctx)
+    local cart = cartKey()
+    local swap = cart and BUG_MIRROR[cart]
+    if not (swap and type(result) == "table") then return false end
+    local other = swap[tostring(result.species or ""):upper()]
+    if not other then return false end
+    if rand01(ctx) >= EXCL_SCALE then return false end
+    result.species = other
+    result.id = other
+    result.slot = nil
+    return true
+  end
+
   local function exclusiveRoll(result, ctx)
     local cart = cartKey()
     local byMap = cart and EXCLUSIVES[cart]
     if not byMap then return result end
     local mapName = tostring(ctx.mapId or ""):upper()
     local terrain = tostring(ctx.terrain or "grass"):lower()
+    if terrain == "grass" and mirrorBug(result, ctx) then return result end
     local row = byMap[mapName .. "|" .. terrain]
     if not row then return result end
     local tod = tostring(ctx.daytime or "DAY"):upper()
@@ -2696,6 +2722,22 @@ return function(mod)
     end
     Encounter.waterSlot = function(encounters, mapId, random)
       return direct(origWater(encounters, mapId, random), mapId, "water", nil)
+    end
+  end)
+  -- Headbutt trees: Gold's forest trees hold the Caterpie line, Silver's the
+  -- Weedle line.  Mirror them the same way as the grass.
+  pcall(function()
+    local Encounter = require("src.battle.gen2.Encounter")
+    if type(Encounter) ~= "table" or Encounter.__phExclusivesTreeWrapped then return end
+    local origTree = Encounter.treeSlot
+    if type(origTree) ~= "function" then return end
+    Encounter.__phExclusivesTreeWrapped = true
+    Encounter.treeSlot = function(...)
+      local result = origTree(...)
+      if type(result) == "table" and result.species and feat("gen2_exclusive") then
+        pcall(mirrorBug, result, nil)
+      end
+      return result
     end
   end)
   pcall(function()

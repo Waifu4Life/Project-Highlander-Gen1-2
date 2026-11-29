@@ -1,3 +1,28 @@
+## [1.87.1] — Cleaner box selector
+- MULTI BOX: the box selector is now just the two arrows and BOX XX. The "===" lines between them are gone.
+
+## [1.87.0] — Multi Box PC
+- OTHER SETTINGS > HIGHLANDER PC (Red/Blue/Yellow and Gold/Silver/Crystal): now SINGLE BOX / MULTI BOX / OFF instead of ON / OFF. SINGLE BOX is the Highlander PC as before (every box as one big box). OFF is the game's own PC.
+- MULTI BOX: the game's regular boxes, one at a time (20 Pokémon each). The top row of the box holds a box selector, <===[BOX 01]===>. Pressing A on an arrow shows the previous or next box. Pressing A on BOX XX opens a list of every box (BOX 01-12 in Red/Blue/Yellow, BOX 01-14 in Gold/Silver/Crystal) with how many Pokémon each holds. Up from the box's top row or down from its bottom row reaches the selector, as do Party slots 1 and 2.
+- MULTI BOX: START+L/R changes box (the help line says START+L/R:CHANGE BOX). In SINGLE BOX it still jumps a page.
+- MULTI BOX: a Pokémon in hand, or marked with MULTIPLE SELECTIONS, comes along when you change box, so you can drop it into another box. Dropping on an empty slot of a full box is refused.
+- MULTI BOX: the box you leave the PC on is the current box, where caught Pokémon go, like CHANGE BOX in the game's own PC. Boxes are never packed together. Switching back to SINGLE BOX packs them again (box 1 first), as before.
+
+## [1.86.0] — The DST trick works
+- TIME CONTROL (Gold/Silver/Crystal): the once-a-day reset now follows the game clock instead of your device's clock. That reset is what ends a swarm, lets trainers tell you about a new one, refills fruit trees, finishes Kurt's balls and reopens the Bug-Catching Contest. Before, only your computer's real midnight started a new day, so changing the time or DST did nothing for it.
+- The DST trick from the original games works again: shortly before midnight, turn DST ON. The game clock jumps past midnight, a new day starts, and the daily flags clear. Turn DST OFF and ON again for another new day. Moving the time forward past midnight on the TIME CONTROL page counts too.
+- Moving the clock BACK never counts as days passing (on the cart it could trigger an early reset). The day count just waits until the clock passes midnight again.
+- The day of the week the game shows does not change when DST runs past midnight. Use DAY on the TIME CONTROL page for that.
+
+## [1.85.1] — Time Control, DST
+- TIME MANIPULATION is now called TIME CONTROL, so the name fits in the SYSTEM list without scrolling.
+- TIME CONTROL: new DST row, the cart's own Daylight Saving Time flag (the one Mom asks about). Like Mom's switch, turning it ON moves the game clock 1 hour forward and OFF moves it 1 hour back. It also works with SYSTEM CLOCK on, for a device that doesn't change its own clock for summer time. Turning SYSTEM CLOCK back on keeps the DST hour.
+
+## [1.85.0] — Gender in the PC, Caterpie and Weedle lines, Time Manipulation
+- PC (Gold/Silver/Crystal): the Pokémon under the cursor shows its gender after its name, a blue ♂ or a red ♀. Genderless Pokémon and Eggs show nothing.
+- GET EXCLUSIVE PKMN FROM OTHER GEN2 GAMES (Gold/Silver): Silver now gets Gold's Caterpie, Metapod and Butterfree, and Gold gets Silver's Weedle, Kakuna and Beedrill. They were never added because the Pokédex lists wrongly put both lines in both games' Headbutt trees. They turn up wherever the other game has them: grass on Routes 2, 30 and 31, Ilex Forest and the National Park, and the forest Headbutt trees (Azalea Town, Ilex Forest, Lake of Rage, Routes 26, 27 and 34-39). Visible spawns from Vivid Worlds: OG get them too, the National Park included. The Bug-Catching Contest is unchanged.
+- TIME MANIPULATION (Gold/Silver/Crystal, SYSTEM): a new page. SYSTEM CLOCK ON (the default) uses your device's clock and day. Turn it OFF to set the game's DAY, HOUR and MINUTE yourself (hold Left/Right on HOUR or MINUTE to run through them). The clock then keeps running from the time you set, like the cart's own clock. Each save keeps its own time. Turning SYSTEM CLOCK back ON goes back to the device's clock.
+
 ## [1.84.0] — Egg steps left, held-item tag in the PC
 - PARTY (Gold/Silver/Crystal): an Egg's stats page now shows STEPS LEFT on its bottom line: how many steps you still have to walk before it hatches. Eggs only count down while they are in the party.
 - PC (Gold/Silver/Crystal): a Pokémon holding an item shows the same little red tag at the bottom-right of its icon as in the party list, in the party column and in the big box.

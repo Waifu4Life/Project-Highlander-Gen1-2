@@ -1,8 +1,9 @@
 -- Highlander PC (Project Highlander Gen1+2): the Pokémon Storage screen for
 -- Red/Blue/Yellow/Green and Gold/Silver/Crystal, with all the boxes shown as
 -- one big box (240 Pokémon in Gen 1, 280 in Gen 2).
--- OTHER SETTINGS > HIGHLANDER PC turns it on or off; off gives the game's
--- own PC back, and the boxes are still ordinary boxes underneath.
+-- OTHER SETTINGS > HIGHLANDER PC: SINGLE BOX (one big box), MULTI BOX (the
+-- game's own boxes one at a time, with a box selector) or OFF (the game's
+-- own PC back; the boxes are still ordinary boxes underneath).
 return function(mod)
   local GameVersion = require("src.core.GameVersion")
   local gen2 = GameVersion.generation and GameVersion.generation() == 2

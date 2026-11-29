@@ -173,6 +173,7 @@ return function(mod, S, gen2)
     H = { "101", "101", "111", "101", "101" },
     I = { "1", "1", "1", "1", "1" },
     W = { "10001", "10001", "10101", "11011", "10001" },
+    X = { "101", "101", "010", "101", "101" },
     ["?"] = { "110", "001", "010", "000", "010" },
     [":"] = { "0", "1", "0", "1", "0" },
     ["+"] = { "000", "010", "111", "010", "000" },
@@ -377,9 +378,19 @@ return function(mod, S, gen2)
     local self = setmetatable({ game = game, opts = opts }, PC)
     self.save = opts.save or game.save
     self.save.party = self.save.party or {}
-    S.compact(self.save)
+    -- MULTI BOX: the game's own boxes, one at a time, starting on the
+    -- current box (where catches go). SINGLE BOX packs them into one.
+    self.multiBox = S.layout() == "multi"
+    if self.multiBox then
+      self.box = S.currentBox(self.save)
+      S.setView(self.save, self.box)
+    else
+      S.setView(self.save, nil)
+      S.compact(self.save)
+    end
     self.frames, self.t = 0, 0
     self.hold = MenuRepeat.new(15, 4)
+    self.selPos = 2
     local count = #S.flat(self.save)
     self.region = count > 0 and "box" or "party"
     self.partyIndex, self.boxIndex, self.scroll = 1, 1, 0
@@ -409,28 +420,65 @@ return function(mod, S, gen2)
     return math.max(1, math.min(S.partyMax(), #self:party() + 1))
   end
 
+  -- The box on screen in MULTI BOX (nil in SINGLE BOX: the big box).
+  function PC:view() return self.multiBox and self.box or nil end
+  function PC:viewCapacity() return S.viewCapacity(self:view()) end
+
   function PC:boxLimit()
-    return math.max(1, math.min(S.capacity(), #self:flat() + 1))
+    return math.max(1, math.min(self:viewCapacity(), #self:flat() + 1))
   end
 
-  function PC:totalRows() return math.ceil(S.capacity() / COLS) end
+  function PC:totalRows() return math.ceil(self:viewCapacity() / COLS) end
+
+  -- MULTI BOX gives the big box's first row to the box selector: the grid
+  -- starts one row lower and shows 4 rows (one whole box of 20).
+  function PC:gridY() return self.multiBox and (BOX_Y + PITCH) or BOX_Y end
+  function PC:gridRows() return self.multiBox and (BOX_ROWS - 1) or BOX_ROWS end
+  -- The party cell level with the grid's first row.
+  function PC:partyRowOffset() return self.multiBox and 3 or 2 end
 
   function PC:selected()
     if self.region == "party" then
       return self:party()[self.partyIndex], "party", self.partyIndex
     end
+    if self.region == "selector" then return nil, "selector", self.selPos end
     return self:flat()[self.boxIndex], "box", self.boxIndex
   end
 
   function PC:clamp()
     self.partyIndex = math.max(1, math.min(self.partyIndex, self:partyLimit()))
     self.boxIndex = math.max(1, math.min(self.boxIndex, self:boxLimit()))
+    self.selPos = math.max(1, math.min(self.selPos or 2, 3))
+    if self.region == "selector" and not self.multiBox then self.region = "box" end
+    local rows = self:gridRows()
     local row = math.floor((self.boxIndex - 1) / COLS)
     if self.region == "box" then
       if row < self.scroll then self.scroll = row end
-      if row >= self.scroll + BOX_ROWS then self.scroll = row - BOX_ROWS + 1 end
+      if row >= self.scroll + rows then self.scroll = row - rows + 1 end
     end
-    self.scroll = math.max(0, math.min(self.scroll, self:totalRows() - BOX_ROWS))
+    self.scroll = math.max(0, math.min(self.scroll, self:totalRows() - rows))
+  end
+
+  -- MULTI BOX: show another box. `step` is -1 / +1 (the arrows, START+L/R),
+  -- or `to` a box number (the box list). The box shown is also where
+  -- catches go, like CHANGE BOX in the game's own PC. A Pokémon in hand,
+  -- or marked ones, come along: drop them in the new box.
+  function PC:changeBox(step, to)
+    if not self.multiBox then return end
+    local count = S.counts()
+    local b = to or ((self.box - 1 + (step or 0)) % count + 1)
+    b = math.max(1, math.min(count, b))
+    if b == self.box then return end
+    self.box = b
+    S.setView(self.save, b)
+    S.setCurrent(self.save, b)
+    self.scroll = 0
+    self:clamp()
+    play(self.game, "Press_AB")
+  end
+
+  function PC:boxLabel(b)
+    return string.format("BOX %02d", b or self.box or 1)
   end
 
   function PC:say(msg)
@@ -446,6 +494,7 @@ return function(mod, S, gen2)
   function PC:close()
     if self.closed then return end
     self.closed = true
+    S.setView(self.save, nil)
     local stack = self.game.stack
     if gen2 and type(self.opts.onClose) == "function" then
       return self.opts.onClose()
@@ -463,19 +512,70 @@ return function(mod, S, gen2)
     self.boxIndex = idx
   end
 
+  -- MULTI BOX selector: 1 the left arrow, 2 BOX XX, 3 the right arrow,
+  -- level with these box columns.
+  local SEL_COL = { 0, 2, COLS - 1 }
+  local function selPosForCol(col)
+    if col <= 1 then return 1 end
+    if col >= COLS - 2 then return 3 end
+    return 2
+  end
+
+  -- The bottom slot of `col` (the last row that has it), for wrapping up.
+  function PC:bottomOfColumn(col)
+    local limit = self:boxLimit()
+    local target = col + 1
+    if target > limit then return limit end
+    while target + COLS <= limit do target = target + COLS end
+    return target
+  end
+
+  function PC:toSelector(pos)
+    self.region = "selector"
+    self.selPos = pos or 2
+  end
+
   function PC:move(dir)
+    local offset = self:partyRowOffset()
     if self.region == "party" then
       local limit = self:partyLimit()
       if dir == "up" then
         self.partyIndex = (self.partyIndex - 2) % limit + 1
       elseif dir == "down" then
         self.partyIndex = self.partyIndex % limit + 1
+      elseif self.multiBox and self.partyIndex < offset then
+        -- MULTI BOX: party 1 and 2 sit beside the info band and the box
+        -- selector, so they lead to the selector.
+        self:toSelector(dir == "right" and 1 or 3)
       else
         -- The big box starts one party cell down (the info band is beside the
         -- first cell): party 2 lines up with its first row on screen, party 3
-        -- with the second... and party 1 goes to the first row too.
-        local row = math.max(0, self.partyIndex - 2)
+        -- with the second... and party 1 goes to the first row too. MULTI
+        -- BOX starts one cell lower again (the selector takes that row).
+        local row = math.max(0, self.partyIndex - offset)
         self:toBoxRow(self.scroll + row, dir == "right" and 0 or COLS - 1)
+      end
+    elseif self.region == "selector" then
+      local pos = self.selPos or 2
+      if dir == "left" then
+        if pos == 1 then
+          self.region = "party"
+          self.partyIndex = math.min(offset - 1, self:partyLimit())
+        else
+          self.selPos = pos - 1
+        end
+      elseif dir == "right" then
+        if pos == 3 then
+          self.region = "party"
+          self.partyIndex = math.min(offset - 1, self:partyLimit())
+        else
+          self.selPos = pos + 1
+        end
+      elseif dir == "down" then
+        self:toBoxRow(0, SEL_COL[pos])
+      elseif dir == "up" then
+        self.region = "box"
+        self.boxIndex = self:bottomOfColumn(SEL_COL[pos])
       end
     else
       local limit = self:boxLimit()
@@ -484,7 +584,7 @@ return function(mod, S, gen2)
       local lastRow = math.floor((limit - 1) / COLS)
       local function toParty()
         self.region = "party"
-        self.partyIndex = math.max(1, math.min(row - self.scroll + 2, self:partyLimit()))
+        self.partyIndex = math.max(1, math.min(row - self.scroll + offset, self:partyLimit()))
       end
       if dir == "left" then
         if col == 0 then toParty() else self.boxIndex = idx - 1 end
@@ -493,6 +593,8 @@ return function(mod, S, gen2)
       elseif dir == "up" then
         if row > 0 then
           self.boxIndex = idx - COLS
+        elseif self.multiBox then
+          self:toSelector(selPosForCol(col))
         else
           local target = idx
           while target + COLS <= limit do target = target + COLS end
@@ -503,6 +605,8 @@ return function(mod, S, gen2)
           self.boxIndex = idx + COLS
         elseif row < lastRow then
           self.boxIndex = limit
+        elseif self.multiBox then
+          self:toSelector(selPosForCol(col))
         else
           self.boxIndex = col + 1
         end
@@ -510,6 +614,51 @@ return function(mod, S, gen2)
     end
     self:clamp()
     play(self.game, "Press_AB")
+  end
+
+  -- A on the box selector: an arrow changes box, BOX XX opens the box list.
+  function PC:selectorPress()
+    local pos = self.selPos or 2
+    if pos == 1 then return self:changeBox(-1) end
+    if pos == 3 then return self:changeBox(1) end
+    local count = S.counts()
+    self.picker = { index = self.box, scroll = 0, count = count }
+    self:pickerClamp()
+    play(self.game, "Press_AB")
+  end
+
+  local PICK_ROWS = 7
+  function PC:pickerClamp()
+    local p = self.picker
+    if not p then return end
+    p.index = math.max(1, math.min(p.count, p.index))
+    if p.index <= p.scroll then p.scroll = p.index - 1 end
+    if p.index > p.scroll + PICK_ROWS then p.scroll = p.index - PICK_ROWS end
+    p.scroll = math.max(0, math.min(p.scroll, p.count - PICK_ROWS))
+  end
+
+  function PC:updatePicker(input)
+    local p = self.picker
+    local dir = MenuRepeat.direction(self.hold, input, { "up", "down", "left", "right" })
+    if input:wasPressed("b") then
+      self.picker = nil
+      play(self.game, "Press_AB")
+    elseif input:wasPressed("a") then
+      self.picker = nil
+      if p.index == self.box then play(self.game, "Press_AB") end
+      self:changeBox(nil, p.index)
+    elseif dir == "up" then
+      p.index = (p.index - 2) % p.count + 1
+      self:pickerClamp(); play(self.game, "Press_AB")
+    elseif dir == "down" then
+      p.index = p.index % p.count + 1
+      self:pickerClamp(); play(self.game, "Press_AB")
+    elseif dir == "left" or dir == "right" then
+      -- a page at a time
+      local step = dir == "right" and PICK_ROWS or -PICK_ROWS
+      p.index = math.max(1, math.min(p.count, p.index + step))
+      self:pickerClamp(); play(self.game, "Press_AB")
+    end
   end
 
   -- START w/ Left/Right: a page (5 rows) up or down. In the big box the
@@ -547,7 +696,9 @@ return function(mod, S, gen2)
     if self.multi then return self:multiPress(mon, side, index) end
     if self.held then
       local h = self.held
-      local ok, why = S.drop(self.game, self.save, h.side, h.index, side, index)
+      -- MULTI BOX: the Pokémon in hand may come from another box
+      local ok, why = S.drop(self.game, self.save, h.side, h.index, side, index,
+        h.side == "box" and h.box or nil, nil)
       if not ok then return self:refuse(why) end
       self.held = nil
       play(self.game, "Swap")
@@ -555,8 +706,16 @@ return function(mod, S, gen2)
       return
     end
     if not mon then return end
-    self.held = { side = side, index = index, mon = mon }
+    self.held = { side = side, index = index, mon = mon, box = self:view() }
     play(self.game, "Press_AB")
+  end
+
+  -- The Pokémon in hand came from this slot (in this box).
+  function PC:isHeldOrigin(side, index)
+    local h = self.held
+    if not (h and h.side == side and h.index == index) then return false end
+    if side == "box" and h.box ~= self:view() then return false end
+    return true
   end
 
   function PC:afterChange(side)
@@ -569,9 +728,12 @@ return function(mod, S, gen2)
   function PC:multiPress(mon, side, index)
     local m = self.multi
     if not mon then return end
-    if #m.marks > 0 and m.side ~= side then
+    -- all the marks come from one side, and in MULTI BOX from one box
+    if #m.marks > 0 and (m.side ~= side
+        or (side == "box" and m.box ~= self:view())) then
       return self:refuse(Strings("SELECT drops them\nhere."))
     end
+    if #m.marks == 0 then m.box = self:view() end
     for i, marked in ipairs(m.marks) do
       if marked == mon then
         table.remove(m.marks, i)
@@ -593,7 +755,8 @@ return function(mod, S, gen2)
       return self:refuse(Strings("Mark a POKéMON\nwith A first."))
     end
     local _, side, index = self:selected()
-    local ok, why = S.dropGroup(self.game, self.save, m.side, m.marks, side, index)
+    local ok, why = S.dropGroup(self.game, self.save, m.side, m.marks, side, index,
+      m.side == "box" and m.box or nil, nil)
     if not ok then return self:refuse(why) end
     local moved = #m.marks
     self.multi = nil
@@ -710,7 +873,7 @@ return function(mod, S, gen2)
       end
       self.confirm = { mon = mon, index = index, choice = 2 }
     elseif item.action == "multi" then
-      self.multi = { side = side, marks = { mon } }
+      self.multi = { side = side, marks = { mon }, box = self:view() }
     end
   end
 
@@ -777,21 +940,27 @@ return function(mod, S, gen2)
     end
     if self.confirm then return self:updateConfirm(input) end
     if self.menu then return self:updateMenu(input) end
+    if self.picker then return self:updatePicker(input) end
     local dir = MenuRepeat.direction(self.hold, input, { "up", "down", "left", "right" })
     if dir then
       self.message = nil
       if (dir == "left" or dir == "right") and input.isDown and input:isDown("start") then
+        -- SINGLE BOX: jump a page. MULTI BOX: change box.
+        if self.multiBox then return self:changeBox(dir == "right" and 1 or -1) end
         return self:jump(dir == "right" and 1 or -1)
       end
       return self:move(dir)
     end
     -- A: the menu, or grab/drop with AUTO-GRAB on (and always while a
-    -- Pokémon is in hand); marks in MULTIPLE SELECTIONS.
+    -- Pokémon is in hand); marks in MULTIPLE SELECTIONS. On the box
+    -- selector (MULTI BOX): change box, or the box list.
     -- SELECT: AUTO-GRAB on/off, or DROP in MULTIPLE SELECTIONS.
-    -- START w/ Left/Right: jump a page. B: cancel / leave.
+    -- START w/ Left/Right: jump a page / change box. B: cancel / leave.
     if input:wasPressed("a") then
       self.message = nil
-      if self.multi or self.held or self.autoGrab then
+      if self.region == "selector" then
+        self:selectorPress()
+      elseif self.multi or self.held or self.autoGrab then
         self:grabOrDrop()
       else
         self:openMenu()
@@ -804,6 +973,9 @@ return function(mod, S, gen2)
     elseif input:wasPressed("select") then
       self.message = nil
       if self.multi then
+        if self.region == "selector" then
+          return self:refuse(Strings("SELECT drops them\non a slot."))
+        end
         self:multiDrop()
       elseif not self.held then
         -- only for this visit: a new PC screen starts with it off
@@ -865,8 +1037,8 @@ return function(mod, S, gen2)
   local HELP_X = 31
   local function pair(a, b) return a .. "  " .. b end
   function PC:helpLines()
-    if self.menu or self.confirm then return { pair("A:OK", "B:BACK") } end
-    local jump = "START+L/R:JUMP SCROLL"
+    if self.menu or self.confirm or self.picker then return { pair("A:OK", "B:BACK") } end
+    local jump = self.multiBox and "START+L/R:CHANGE BOX" or "START+L/R:JUMP SCROLL"
     if self.held then return { pair("A:DROP", jump), "B:CANCEL" } end
     if self.multi then return { pair("A:MARK", jump), pair("SELECT:DROP", "B:END") } end
     if self.autoGrab then return { pair("A:GRAB", jump), "SELECT:MENU" } end
@@ -874,10 +1046,11 @@ return function(mod, S, gen2)
   end
 
   -- Top right, above the type tags: how many Pokémon are in the big box,
-  -- out of 240 (Gen 1) / 280 (Gen 2). `after` is where the help line beside
-  -- it ends: a long count is pulled 1 px tighter rather than touch it.
+  -- out of 240 (Gen 1) / 280 (Gen 2), or in the box shown, out of 20 (MULTI
+  -- BOX). `after` is where the help line beside it ends: a long count is
+  -- pulled 1 px tighter rather than touch it.
   function PC:drawCount(ink, after)
-    local count = string.format("%d/%d", #self:flat(), S.capacity())
+    local count = string.format("%d/%d", #self:flat(), self:viewCapacity())
     local right = 158
     local x = math.max(right - textWidth(count), after + 3)
     if x < right then text(count, x, 9, ink, right - x) end
@@ -886,6 +1059,59 @@ return function(mod, S, gen2)
   -- The band above the big box: the Pokemon under the cursor, its name with
   -- "LvXX" always on the line under it, and its type(s) as tags on the
   -- right, two types stacked. No level shown (an egg): the name is centred.
+  -- Gen 2: the Pokémon's gender, a small blue ♂ or red ♀ right after its
+  -- name. Genderless species (and eggs) get nothing.
+  local GENDER_GLYPHS = {
+    male = {
+      "...XXXX",
+      ".....XX",
+      "....X.X",
+      ".XXX...",
+      "X...X..",
+      "X...X..",
+      "X...X..",
+      ".XXX...",
+    },
+    female = {
+      ".XXX.",
+      "X...X",
+      "X...X",
+      "X...X",
+      ".XXX.",
+      "..X..",
+      ".XXX.",
+      "..X..",
+    },
+  }
+  local GENDER_COLORS = { male = { 48, 96, 248 }, female = { 232, 40, 48 } }
+  local GENDER_W = 7
+  local function genderOf(game, mon)
+    if not gen2 or type(mon) ~= "table" or mon.isEgg then return nil end
+    local g = mon.gender
+    if g == "male" or g == "female" then return g end
+    if g == "unknown" then return nil end
+    -- older box records may carry no gender: work it out like the cart does
+    -- (attack + speed DVs against the species' gender ratio)
+    local out
+    pcall(function()
+      local Gender = require("src.core.gen2.Gender")
+      local pokemon = game and game.data and game.data.pokemon
+      local def = pokemon and mon.species and pokemon[mon.species]
+      if def and mon.dvs then out = Gender.of(def.genderRatio, mon.dvs) end
+    end)
+    if out == "male" or out == "female" then return out end
+    return nil
+  end
+  local function drawGender(g, x, y)
+    local rows, c = GENDER_GLYPHS[g], GENDER_COLORS[g]
+    if not (rows and c) then return end
+    for r, line in ipairs(rows) do
+      for col = 1, #line do
+        if line:sub(col, col) == "X" then rect(c, x + col - 1, y + r - 1, 1, 1) end
+      end
+    end
+  end
+
   function PC:drawMonInfo(mon, ink)
     if not mon then return end
     local name = S.name(self.game, mon)
@@ -893,12 +1119,12 @@ return function(mod, S, gen2)
     local level = tonumber(mon.level)
     local lv = (not mon.isEgg and level and levelShown(self.game, mon))
       and ("Lv" .. tostring(math.floor(level))) or nil
-    if lv then
-      text(name, NAME_X, 19, ink, room)
-      text(lv, NAME_X, 29, ink, room)
-    else
-      text(name, NAME_X, 24, ink, room)
-    end
+    local gender = genderOf(self.game, mon)
+    local nameRoom = gender and (room - GENDER_W - 2) or room
+    local nameY = lv and 19 or 24
+    local drawn = text(name, NAME_X, nameY, ink, nameRoom) or 0
+    if lv then text(lv, NAME_X, 29, ink, room) end
+    if gender then drawGender(gender, NAME_X + drawn + 2, nameY) end
     if mon.isEgg then return end
     local types = typesOf(self.game, mon)
     if #types >= 2 then
@@ -912,7 +1138,7 @@ return function(mod, S, gen2)
   function PC:drawCell(pal, mon, x, y, chosen, list, index, side)
     local cx, cy, cw, ch = cellRect(x, y)
     local held = self.held
-    local origin = held and held.side == side and held.index == index
+    local origin = self:isHeldOrigin(side, index)
     local face = (origin or self:isMarked(mon)) and pal[2] or pal[1]
     rect(face, cx, cy, cw, ch)
     if mon and not origin then
@@ -970,16 +1196,18 @@ return function(mod, S, gen2)
       self:drawCell(pal, party[i], PARTY_X, y, chosen, party, i, "party")
     end
 
-    -- big box
+    -- big box (or, in MULTI BOX, the selector row and one box)
     local flat = self:flat()
-    rect(ink, GRID_X, BOX_Y, COLS * CELL + 1, BOX_ROWS * PITCH + 1)
-    for r = 0, BOX_ROWS - 1 do
+    local gridY, gridRows = self:gridY(), self:gridRows()
+    if self.multiBox then self:drawSelector(pal) end
+    rect(ink, GRID_X, gridY, COLS * CELL + 1, gridRows * PITCH + 1)
+    for r = 0, gridRows - 1 do
       for c = 0, COLS - 1 do
         local index = (self.scroll + r) * COLS + c + 1
-        local x, y = GRID_X + c * CELL, BOX_Y + r * PITCH
-        if index <= S.capacity() then
+        local x, y = GRID_X + c * CELL, gridY + r * PITCH
+        if index <= self:viewCapacity() then
           local chosen = self.region == "box" and self.boxIndex == index
-            and not self.menu and not self.confirm
+            and not self.menu and not self.confirm and not self.picker
           self:drawCell(pal, flat[index], x, y, chosen, flat, index, "box")
         else
           rect(light, x + 1, y + 1, CELL - 1, PITCH - 1)
@@ -988,10 +1216,10 @@ return function(mod, S, gen2)
     end
 
     -- arrows (flashing) when Pokémon are above / below the rows on screen
-    if math.floor(now() * 3) % 2 == 0 then
-      if self.scroll > 0 and #flat > 0 then arrow(GAP_X, BOX_Y + 2, true, ink) end
-      if #flat > (self.scroll + BOX_ROWS) * COLS then
-        arrow(GAP_X, BOX_Y + BOX_ROWS * PITCH - 7, false, ink)
+    if not self.multiBox and math.floor(now() * 3) % 2 == 0 then
+      if self.scroll > 0 and #flat > 0 then arrow(GAP_X, gridY + 2, true, ink) end
+      if #flat > (self.scroll + gridRows) * COLS then
+        arrow(GAP_X, gridY + gridRows * PITCH - 7, false, ink)
       end
     end
 
@@ -1000,14 +1228,18 @@ return function(mod, S, gen2)
       local x, y
       if self.region == "party" then
         x, y = PARTY_X, ROW_Y + (self.partyIndex - 1) * PITCH
+      elseif self.region == "selector" then
+        x, y = self:selectorRect(self.selPos)
+        x = x - 4
       else
         local idx = self.boxIndex - 1
         x = GRID_X + (idx % COLS) * CELL
-        y = BOX_Y + (math.floor(idx / COLS) - self.scroll) * PITCH
+        y = gridY + (math.floor(idx / COLS) - self.scroll) * PITCH
       end
       drawIcon(self, self.held.mon, x + 9, y - 3, true)
     end
 
+    if self.picker then self:drawPicker(pal) end
     if self.menu then self:drawMenu(pal) end
     if self.confirm then self:drawConfirm(pal) end
     if self.message then self:drawMessage(pal, self.message.text) end
@@ -1026,7 +1258,82 @@ return function(mod, S, gen2)
 
   function PC:cursorY()
     if self.region == "party" then return ROW_Y + (self.partyIndex - 1) * PITCH end
-    return BOX_Y + (math.floor((self.boxIndex - 1) / COLS) - self.scroll) * PITCH
+    if self.region == "selector" then return BOX_Y end
+    return self:gridY() + (math.floor((self.boxIndex - 1) / COLS) - self.scroll) * PITCH
+  end
+
+  ------------------------------------------------------- MULTI BOX selector
+  --   <   [BOX 01]   >   in the row above the box (y 38-58): the arrows
+  -- change box, BOX XX opens the box list.
+  local SEL_ARROW_W = 12
+  local SEL_LABEL_W = 56
+  -- x, y, w, h of a selector part (1 left arrow, 2 label, 3 right arrow)
+  function PC:selectorRect(pos)
+    local x0, y0 = GRID_X + 1, BOX_Y + 1
+    local w, h = COLS * CELL - 1, PITCH - 1
+    if pos == 1 then return x0 + 2, y0 + 3, SEL_ARROW_W, h - 6 end
+    if pos == 3 then return x0 + w - 2 - SEL_ARROW_W, y0 + 3, SEL_ARROW_W, h - 6 end
+    return x0 + math.floor((w - SEL_LABEL_W) / 2), y0 + 3, SEL_LABEL_W, h - 6
+  end
+
+  function PC:drawSelector(pal)
+    local paper, light, dark, ink = pal[1], pal[2], pal[3], pal[4]
+    local x0, y0 = GRID_X, BOX_Y
+    local w, h = COLS * CELL + 1, PITCH + 1
+    rect(ink, x0, y0, w, h)
+    rect(paper, x0 + 1, y0 + 1, w - 2, h - 2)
+    local active = self.region == "selector" and not self.menu
+      and not self.confirm and not self.picker
+    local midY = y0 + math.floor(h / 2)
+    -- arrows: solid triangles, 5 wide, 9 tall
+    local function tri(x, y, left, c)
+      rgb(c)
+      if left then
+        G.polygon("fill", x, y + 4, x + 5, y - 1, x + 5, y + 9)
+      else
+        G.polygon("fill", x + 5, y + 4, x, y - 1, x, y + 9)
+      end
+    end
+    local lx, ly, lw, lh = self:selectorRect(1)
+    local rx, ry, rw, rh = self:selectorRect(3)
+    local bx, by, bw, bh = self:selectorRect(2)
+    tri(lx + 3, midY - 4, true, ink)
+    tri(rx + rw - 9, midY - 4, false, ink)
+    -- [BOX XX]
+    local labelChosen = active and self.selPos == 2
+    rect(ink, bx, by, bw, bh)
+    rect(labelChosen and dark or light, bx + 1, by + 1, bw - 2, bh - 2)
+    local label = self:boxLabel()
+    local tw = textWidth(label)
+    text(label, bx + math.floor((bw - tw) / 2), by + math.floor((bh - 8) / 2),
+      labelChosen and paper or ink, bw - 2)
+    -- cursor frame on an arrow
+    if active and self.selPos ~= 2 then
+      local fx, fy, fw, fh = self:selectorRect(self.selPos)
+      frame(dark, fx - 1, fy - 1, fw + 2, fh + 2, 2)
+    end
+  end
+
+  -- The box list: BOX 01 .. BOX 12 / 14, with how many Pokémon each holds.
+  function PC:drawPicker(pal)
+    local p = self.picker
+    local rows = math.min(PICK_ROWS, p.count)
+    local w, h = 110, rows * 10 + 6
+    local x = GRID_X + math.floor((COLS * CELL + 1 - w) / 2)
+    local y = BOX_Y + PITCH
+    panel(pal, x, y, w, h)
+    local _, size = S.counts()
+    for i = 1, rows do
+      local b = p.scroll + i
+      local ty = y + 3 + (i - 1) * 10
+      if b == p.index then pointer(pal[4], x + 3, ty + 1) end
+      text(self:boxLabel(b), x + 9, ty, pal[4], 52)
+      local n = string.format("%d/%d", S.boxCount(self.save, b), size)
+      text(n, x + w - 4 - math.min(42, textWidth(n)), ty, pal[4], 42)
+    end
+    -- more boxes above / below
+    if p.scroll > 0 then arrow(x + w - 7, y - 3, true, pal[4]) end
+    if p.scroll + rows < p.count then arrow(x + w - 7, y + h - 3, false, pal[4]) end
   end
 
   function PC:drawMenu(pal)
