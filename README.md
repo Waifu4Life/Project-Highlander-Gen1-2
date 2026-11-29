@@ -102,13 +102,15 @@ A full-screen Start Menu (160×144, the cart's own font) with 2 columns × 5 row
 - Poké Mart **SELL** and the item PC's **DEPOSIT ITEM** open the same Bag, in both generations.
 
 ### Highlander PC
-- All boxes shown as **one big box**, 5 wide: 240 Pokémon in Gen 1, 280 in Gen 2, always packed with no gaps. The game's own boxes stay underneath, so turning it off or exporting a cartridge save works as normal.
+- Single Box: All boxes shown as **one big box**, 5 wide: 240 Pokémon in Gen 1, 280 in Gen 2, always packed with no gaps. The game's own boxes stay underneath, so turning it off or exporting a cartridge save works as normal.
+- Multi Box: Gen1 12 boxes, Gen2 14 boxes, same deal but now your Pokémon are in batches of 20 per box.
 - Party is a fixed first column with a PARTY badge; the button help is shown at the top.
 - Above the box, the Pokémon under the cursor: its nickname, **LvXX** on the line below, and its type(s) as small coloured tags (two types stacked).
 - **A** opens the Pokémon's menu: Summary, (Gen 2: Item — Give/Take), Send to Box / Send to Party, Release (with confirmation), Multiple Selections, Cancel.
 - **SELECT** toggles **Auto-Grab** (A grabs and drops directly; a GRAB badge shows while it's on).
 - **Multiple Selections**: A marks, SELECT drops/swaps (same side or across), B ends.
-- **START + Left/Right** jumps 5 rows (one screen) and stays in the same column.
+- In Single Box mode, **START + Left/Right** jumps 5 rows (one screen) and stays in the same column.
+- In Multi Box mode, **START + Left/Right** changes boxes.
 - The game's rules are kept: no empty healthy party, Gen 2 Mail, eggs can't be released, Yellow's Pikachu stays.
 - Colours follow the Start Menu colour; icons follow *PokéIcons*.
 
@@ -121,6 +123,9 @@ A Gen2-based Pokédex for all six games, drawn at Game Boy size and framed in ea
 - **STATS**: base stats and total. **FAMILY**: one page per evolution line with methods. **MOVES**: level-up, TM/HM, egg and Crystal tutor moves, each with power/accuracy/PP/description.
 - **PRNT** works in Gen1 too.
 - Seen-only Pokémon grey out INFO and MOVES, like the originals.
+
+### Time Control
+- For Gen2 only, allows to either go with your system's day and time for the in-game clock or turn it off and set your own. Useful for catches or event at a specific time or day.
 
 ---
 
