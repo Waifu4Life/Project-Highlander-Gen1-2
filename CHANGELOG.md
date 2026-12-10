@@ -1,3 +1,7 @@
+## [1.88.0] — Espeon and Umbreon follow Time Control
+- TIME CONTROL (Gold/Silver/Crystal): evolutions that depend on the time of day now follow the game clock instead of your device's clock. Eevee becomes Espeon in the morning or daytime and Umbreon at night, by the time the game shows, whether it levels up in battle or with a Rare Candy. Before, an Eevee could turn into Umbreon at a game-clock morning because your device's real clock said night.
+- The Magnet Train ride's day/night colours follow the game clock too.
+
 ## [1.87.1] — Cleaner box selector
 - MULTI BOX: the box selector is now just the two arrows and BOX XX. The "===" lines between them are gone.
 

@@ -19,22 +19,19 @@
 -- bias stored in save.rtc.phDayBias), so moving the clock back and forward
 -- again (DST off, DST on) gives a new day each time it crosses midnight,
 -- which is exactly the DST trick.
+--
+-- Palettes.clockDaytime() with no hour is the third clock: it reads the
+-- device hour (os.date) straight, skipping the save's offsets. The engine
+-- calls it that way for the time-of-day evolutions (after a battle and
+-- after a Rare Candy: Espeon by day, Umbreon by night) and for the Magnet
+-- Train's palettes, so those followed the device and not TIME CONTROL.
+-- With no hour given, it now asks the game clock for the hour instead.
 return function(mod)
   local okV, GameVersion = pcall(require, "src.core.GameVersion")
   if not (okV and type(GameVersion.generation) == "function"
       and GameVersion.generation() == 2) then
     return
   end
-  local okB, BugContest = pcall(require, "src.core.gen2.BugContest")
-  if not okB or type(BugContest) ~= "table" or type(BugContest.now) ~= "function"
-      or BugContest._phGameClock then
-    return
-  end
-  BugContest._phGameClock = true
-
-  local origNow = BugContest.now
-  local WRAP = tonumber(BugContest.DAY_WRAP) or 0
-  local MIN_PER_DAY = 24 * 60
 
   -- The save the overworld is running, taken from the time-event poll that
   -- also drives the daily reset.
@@ -59,6 +56,40 @@ return function(mod)
     end
     return nil
   end
+
+  -- Time-of-day evolutions and the Magnet Train: the game clock's hour.
+  pcall(function()
+    local Palettes = require("src.world.gen2.Palettes")
+    local Clock = require("src.core.gen2.Clock")
+    if type(Palettes) ~= "table" or Palettes._phGameClock then return end
+    local origDaytime = Palettes.clockDaytime
+    if type(origDaytime) ~= "function" or type(Clock) ~= "table"
+        or type(Clock.hour) ~= "function" then
+      return
+    end
+    Palettes._phGameClock = true
+    Palettes.clockDaytime = function(hour, ...)
+      if hour == nil then
+        local save = currentSave()
+        if type(save) == "table" then
+          local ok, h = pcall(Clock.hour, save)
+          if ok and type(h) == "number" then hour = h end
+        end
+      end
+      return origDaytime(hour, ...)
+    end
+  end)
+
+  local okB, BugContest = pcall(require, "src.core.gen2.BugContest")
+  if not okB or type(BugContest) ~= "table" or type(BugContest.now) ~= "function"
+      or BugContest._phGameClock then
+    return
+  end
+  BugContest._phGameClock = true
+
+  local origNow = BugContest.now
+  local WRAP = tonumber(BugContest.DAY_WRAP) or 0
+  local MIN_PER_DAY = 24 * 60
 
   local function wrapDay(d)
     if WRAP > 0 then return d % WRAP end
